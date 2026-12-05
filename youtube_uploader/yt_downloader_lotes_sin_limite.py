@@ -305,6 +305,21 @@ def _api_call_with_timeout(request, timeout: int = API_TIMEOUT):
             )
 
 
+class ChannelScan(list):
+    """Lista de videos del canal que recuerda si el escaneo terminó completo.
+
+    Se comporta exactamente como una lista normal, pero conserva la señal de
+    que la API falló a mitad de camino. Un resultado incompleto NUNCA debe
+    usarse para borrar entradas del registro: la ausencia de un video en un
+    escaneo parcial no significa que el video ya no exista.
+    """
+
+    def __init__(self, *args, complete=True, error=None):
+        super().__init__(*args)
+        self.complete = bool(complete)
+        self.error = error
+
+
 def fetch_all_public_videos(youtube) -> list:
     """
     Descarga la lista COMPLETA de videos públicos del canal.
@@ -314,6 +329,8 @@ def fetch_all_public_videos(youtube) -> list:
       de ~16 segundos, NO son crudos.
     - Cada llamada a la API tiene un timeout de API_TIMEOUT segundos para
       evitar bloqueos indefinidos cuando hay problemas de red.
+    - Si una página falla, el resultado se marca como incompleto
+      (ChannelScan.complete = False) para que nadie lo use para podar.
     """
     log.info("Escaneando canal de YouTube (TODOS los crudos públicos, sin teasers)...")
     try:
@@ -323,15 +340,15 @@ def fetch_all_public_videos(youtube) -> list:
     except TimeoutError as e:
         log.error("[API] %s", e)
         print(f"\n[ERROR] {e}")
-        return []
+        return ChannelScan(complete=False, error=str(e))
     except Exception as e:
         log.error("[API] Error obteniendo canal: %s", e)
         print(f"\n[ERROR] No se pudo obtener información del canal: {e}")
-        return []
+        return ChannelScan(complete=False, error=str(e))
 
     uploads_id = channels_resp["items"][0]["contentDetails"]["relatedPlaylists"]["uploads"]
 
-    videos = []
+    videos = ChannelScan()
     seen = set()
     skipped_private = 0
     skipped_teaser  = 0
@@ -352,10 +369,14 @@ def fetch_all_public_videos(youtube) -> list:
         except TimeoutError as e:
             log.error("[API] Timeout en página %d: %s", page_num, e)
             print(f"\n[ERROR] {e}")
+            videos.complete = False
+            videos.error = str(e)
             break
         except Exception as e:
             log.error("[API] Error en página %d: %s", page_num, e)
             print(f"\n[ERROR] Error inesperado en página {page_num}: {e}")
+            videos.complete = False
+            videos.error = str(e)
             break
 
         for item in resp.get("items", []):
@@ -402,19 +423,32 @@ def fetch_all_public_videos(youtube) -> list:
         "  → %s crudos públicos encontrados. Ignorados: %s privados/ocultos, %s teasers.",
         len(videos), skipped_private, skipped_teaser,
     )
+    if not videos.complete:
+        log.warning(
+            "  → ESCANEO INCOMPLETO en la página %s (%s). "
+            "No se eliminará ninguna entrada del registro.",
+            page_num, videos.error,
+        )
     return videos
 
 
-def sync_registry_with_channel(registry: dict, channel_videos: list) -> dict:
+def sync_registry_with_channel(registry: dict, channel_videos: list,
+                               prune: bool = False) -> dict:
     """
-    Sincroniza el registro con la lista filtrada del canal:
-    1. Agrega videos nuevos que no estaban en el registro.
-    2. Elimina del registro entradas que ya no pasan los filtros
-       (teasers, privados, ocultos) — EXCEPTO los ya descargados,
-       cuyo historial se preserva.
+    Sincroniza el registro con la lista filtrada del canal.
+
+    Por defecto SOLO agrega videos nuevos y actualiza títulos: nunca borra.
+    Borrar por ausencia es peligroso porque un escaneo puede quedar incompleto
+    (timeout, 404 de la API, token de página vencido) y entonces "falta" casi
+    todo el canal.
+
+    ``prune=True`` habilita la limpieza de entradas que ya no pasan los filtros,
+    pero solo si el escaneo terminó completo. Los videos ya descargados se
+    conservan siempre.
     """
     # Conjunto de IDs válidos según los filtros actuales
     valid_ids: set[str] = {v["id"] for v in channel_videos}
+    complete = getattr(channel_videos, "complete", True)
 
     # ── Agregar videos nuevos ────────────────────────────────────────────────
     for v in channel_videos:
@@ -431,25 +465,28 @@ def sync_registry_with_channel(registry: dict, channel_videos: list) -> dict:
                 "downloaded_by": None,
             }
 
-    # ── Limpiar entradas obsoletas (teasers / privados / ocultos) ───────────
-    # Solo se eliminan los que están pendientes o fallidos.
-    # Los ya descargados se conservan para no perder el historial.
-    pruned = 0
-    for month in list(registry.keys()):
-        for vid_id in list(registry[month].keys()):
-            if vid_id not in valid_ids:
-                if registry[month][vid_id].get("status") != "descargado":
-                    del registry[month][vid_id]
-                    pruned += 1
-        # Eliminar meses que quedaron vacíos
-        if not registry[month]:
-            del registry[month]
+    # ── Limpiar entradas obsoletas (solo si se pide y el escaneo es completo) ─
+    if prune and complete:
+        pruned = 0
+        for month in list(registry.keys()):
+            for vid_id in list(registry[month].keys()):
+                if vid_id not in valid_ids:
+                    if registry[month][vid_id].get("status") != "descargado":
+                        del registry[month][vid_id]
+                        pruned += 1
+            # Eliminar meses que quedaron vacíos
+            if not registry[month]:
+                del registry[month]
 
-    if pruned > 0:
-        log.info(
-            "  → %s entradas eliminadas del registro (teasers/privados que "
-            "ya no pasan los filtros).",
-            pruned,
+        if pruned > 0:
+            log.info(
+                "  → %s entradas eliminadas del registro (teasers/privados que "
+                "ya no pasan los filtros).",
+                pruned,
+            )
+    elif prune and not complete:
+        log.warning(
+            "  → Escaneo incompleto: se omite la limpieza para no perder entradas."
         )
 
     save_registry(registry)

@@ -38,3 +38,6 @@ sync_history.json
 scanned_videos.json
 *.m4a
 yt_lotes_registro_sin_limite.json
+
+# Enlace local al disco de videos (no versionar)
+yt_temp_dl
