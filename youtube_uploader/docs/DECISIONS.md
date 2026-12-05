@@ -170,3 +170,26 @@ proyecto.
 - **Decision:** Eliminar `--force-ipv4` de los cuatro scripts que construyen comandos yt-dlp: `yt_downloader_lotes_sin_limite.py`, `yt_downloader_lotes.py`, `youtube_to_fb_watcher.py` y `youtube_to_fb_watcher_termux.py`. Dejar `--js-runtimes node` intacto.
 - **Motivo:** `--force-ipv4` dispara el bot-check de YouTube y hace fallar el 100% de las descargas; sin él, las descargas funcionan sin cookies ni PO token.
 - **Verificación:** probado en producción en el Note 9 con el lote 2026-08; descarga 4K completada (`Descarga OK 288.4 MB`) y transcodificación iniciada antes de detener la prueba manualmente.
+
+## 2026-12-05: Escaneo incompleto no poda y pre-chequeo de procesamiento
+
+- **Contexto:** un escaneo parcial del canal podía interpretar los videos
+  ausentes como teasers/privados y borrar cientos de entradas del registro.
+  Además, el lote 2026-10 tenía 9 videos atascados en `processing` desde
+  octubre y el descargador repetía 4 selectores inútiles por video.
+- **Decisión:** `fetch_all_public_videos()` devuelve `ChannelScan`, una lista
+  que conserva `.complete` y `.error`. `sync_registry_with_channel()` solo
+  agrega por defecto (`prune=False`); la poda requiere `prune=True` y un
+  escaneo completo. Los descargados nunca se borran.
+- **Pre-chequeo:** `split_unavailable()` consulta
+  `videos().list(part="status,processingDetails")` en lotes de 50 y omite
+  `processing`/`uploaded` y `failed`/`rejected`/`deleted`.
+- **Guarda:** 3 fallos consecutivos por `Requested format is not available`
+  activan una espera con reintentos; el video queda pendiente y el registro
+  no se toca.
+- **Estado:** `descargado` solo lo escribe el paso 2 (MP4 final). Los crudos
+  listos se cuentan por sidecar `dl_<vid>.json` con `status: crudo_listo`.
+- **Documentación:** `docs/YOUTUBE_DESCARGA_CRUDOS_4K.md`.
+- **Verificación:** 2026-10 omite 9 y procesa 15; 2026-11 omite 1 y procesa
+  68; `PVtsQ8Ehbdo` descargado (721.1 MB en 3m 28s); `bash -n` y
+  `py_compile` OK.

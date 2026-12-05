@@ -112,3 +112,19 @@ Estado actual del proyecto al **15 de Abril de 2026**.
 - [x] Commit `7bcb06bf` en `linux-arm64` de GitHub.
 - [x] Verificado en producción en el Note 9: lote 2026-08, descarga 4K completa (`Descarga OK 288.4 MB`) antes de detener la prueba.
 - [x] Incidencia colateral resuelta: el Note 9 sobrescribió 81 `pendiente` al subir un registro viejo; restaurados en `9ca23b04`.
+
+### 2026-12-05: Preflight de YouTube y escaneo incompleto
+- [x] `ChannelScan` conserva `.complete`/`.error`; un escaneo parcial ya no
+  poda el registro (`prune=False` por defecto).
+- [x] `split_unavailable()` omite videos en `processing`/`uploaded` y
+  rechazados/eliminados antes de descargar.
+- [x] `download_one()` corta los 4 selectores ante errores definitivos.
+- [x] Guarda de 3 `sin_formatos` consecutivos y preflight con esperas de
+  1, 2, 5, 10, 20 y 30 minutos.
+- [x] `PVtsQ8Ehbdo` descargado con el preflight nuevo (721.1 MB en 3m 28s).
+- [x] Camino de fallo probado con esperas de 2 y 3 s: aborta con código 1 sin
+  descargar nada.
+- [x] Documentación completa en `docs/YOUTUBE_DESCARGA_CRUDOS_4K.md` y scripts
+  versionados en `scripts/linux/youtube_4k/`.
+- [ ] Alinear bgutil plugin/servidor a 2.0.2.
+- [ ] Re-subir los 9 videos de 2026-10 atascados en `processing`.

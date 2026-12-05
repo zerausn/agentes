@@ -313,3 +313,22 @@ Detalle completo en `docs/VIGIA_META720_DEDUPE_MULTIPAGE_FIX.md`.
   ciclo #27 publicó Seanchai `teaser_19` (Reel `18117973030825331`), ambos
   `720x1280`, sin `ProcessingFailedError` y con exit 0.
 - **Commits:** `303dc93` (fix), `5206ea6` y `c51dcee` (verificación).
+
+## Pipeline de descarga 4K en PC — preflight y documentación (2026-12-05)
+
+Detalle completo en `docs/YOUTUBE_DESCARGA_CRUDOS_4K.md`.
+
+- **Pre-chequeo:** `split_unavailable()` omite videos en `processing`/
+  `uploaded` y rechazados/eliminados antes de intentar descargar.
+- **Corte de reintentos:** los errores definitivos de YouTube ya no repiten
+  los 4 selectores por video.
+- **Guarda de bloqueo:** 3 `sin_formatos` consecutivos activan una espera con
+  reintentos; el video afectado queda pendiente y no se toca el registro.
+- **Preflight:** antes del lote se prueba un video con `--simulate`; si YouTube
+  devuelve cero formatos, espera 1, 2, 5, 10, 20 y 30 minutos.
+- **Scripts versionados:** `scripts/linux/youtube_4k/` contiene copia de
+  `01_DESCARGAR_CRUDOS_4K.sh` y `02_TRANSCODIFICAR_CRUDOS_MP4.sh`.
+- **Verificación:** `PVtsQ8Ehbdo` descargado (721.1 MB en 3m 28s); camino de
+  fallo probado con esperas de 2 y 3 s; `bash -n` y `py_compile` OK.
+- **Pendientes:** 9 videos de 2026-10 atascados en `processing`,
+  `LviELBBPMJ4` en proceso, alinear bgutil a 2.0.2 y reanudar 2026-11.

@@ -843,3 +843,111 @@ el 100% del binario. El detalle completo está en
 
 ### Commits
 `303dc93`, `5206ea6`, `c51dcee` en la rama `linux-arm64`.
+
+## 2026-11-25: Escaneo de canal incompleto ya no borra el registro de lotes
+
+### Contexto
+El escaneo de `playlistItems` falló en la página 46 con un 404
+(`playlistNotFound`) y devolvió solo 47 videos. `sync_registry_with_channel()`
+interpretó que los 470 videos ausentes eran teasers/privados y los eliminó:
+el registro pasó de 1361 a 891 entradas. El Gist conservaba 1348 (18-nov), así
+que se reconstruyó el registro a 1355 uniendo Gist + 7 entradas nuevas, y luego
+el escaneo completo sumó 52 videos hasta 1407.
+
+### Decisiones
+1. `fetch_all_public_videos()` devuelve `ChannelScan`, una subclase de `list`
+   con `.complete` y `.error`. Si una página falla o hay timeout, el resultado
+   queda marcado como incompleto.
+2. `sync_registry_with_channel(..., prune=False)` **solo agrega** videos nuevos
+   por defecto. La poda quedó detrás de `prune=True` y únicamente se ejecuta si
+   `ChannelScan.complete` es verdadero. Los descargados nunca se borran.
+3. La ausencia de un video en un escaneo parcial no se interpreta como prueba
+   de que el video ya no existe.
+4. El menú del descargador muestra una tabla de **todos** los meses (total,
+   pendientes, fallidos, descargados y presentes en este disco) para que el
+   usuario sepa qué lote bajar sin depender de la lista filtrada.
+5. Respaldo previo del registro truncado en
+   `/mnt/Videos/antigravity/backups/registro_truncado_20261125_120558.json` y
+   del restaurado en `registro_restaurado_20261125_121053.json`.
+
+### Verificación
+- Simulación de escaneo parcial: 1355 → 1356 (solo agregó, no borró).
+- `prune=True` con escaneo incompleto: limpieza ignorada con warning.
+- Escaneo real completo: 1313 crudos públicos, registro 1355 → 1407 (+52),
+  0 eliminados. Gist actualizado a 1407.
+- `bash -n` y `py_compile` OK.
+
+## 2026-12-05: Pre-chequeo de procesamiento, guarda de bloqueo y preflight
+
+### Contexto
+El lote 2026-10 tenía 24 fallidos. La API confirmó que 9 seguían en
+`processingDetails.processingStatus = processing` desde octubre y la página
+respondía `UNPLAYABLE: "Estamos procesando el video"`. Los otros 15 ya estaban
+`processed` y eran descargables. En 2026-11, dos videos fallaron con
+`Requested format is not available` porque en ese momento YouTube aún los
+procesaba; al 5-dic ya tienen formatos (1080p/1920p).
+
+En la mañana del 5-dic el bloqueo temporal volvió a aparecer: a las 10:12 el
+primer video del lote 2026-11 devolvió cero formatos, pero a las 10:15 el mismo
+comando, con las mismas cookies y el mismo yt-dlp, ya funcionaba. No fue un
+error determinista de configuración.
+
+### Decisiones
+1. Antes de descargar, `split_unavailable()` consulta
+   `videos().list(part="status,processingDetails")` en lotes de 50 y separa:
+   - `processing`/`uploaded` → se omiten con aviso claro.
+   - `failed`/`rejected`/`deleted` → se omiten como no disponibles.
+   - El resto sigue al flujo normal.
+2. `download_one()` corta los 4 selectores cuando el error es definitivo
+   (`processing this video`, `video unavailable`, `private video`,
+   `members-only`, etc.). Antes hacía 4 intentos idénticos por video.
+3. El pre-chequeo requiere conexión; sin wifi se salta y se intenta normal.
+4. Los videos atascados en `processing` no se pueden arreglar desde el
+   descargador: hay que re-subirlos a YouTube desde el dispositivo de origen.
+5. Guarda de 3 fallos consecutivos por `Requested format is not available`:
+   el script espera y reintenta en vez de seguir fallando todo el lote. El
+   video afectado queda pendiente para la próxima ejecución.
+6. Se añadió `probe_formats()`: consulta un video con `--simulate` sin
+   descargar. Si devuelve `sin_formatos`, `wait_for_youtube()` espera
+   60, 120, 300, 600, 1200 y 1800 segundos entre reintentos.
+7. El preflight corre antes del primer video. Si no se recupera, aborta
+   sin tocar el registro. Si hay 3 fallos seguidos a mitad del lote, espera
+   y continúa con el siguiente.
+8. `AGENTES_ESPERA_ESCALONES="2,3"` permite acortar la espera para pruebas;
+   `AGENTES_PROBE_CLIENT=web` fuerza un cliente que devuelve cero formatos
+   para probar el camino de fallo.
+9. El paso 1 **no** marca el registro como `descargado`: solo escribe el
+   sidecar `crudo_listo`. El estado `descargado` lo pone el paso 2 cuando el
+   MP4 final existe y es válido. Por eso el menú puede mostrar 0 descargados
+   y varios crudos en `AQUÍ` sin que se haya perdido nada.
+
+### Verificación
+- 2026-10: 9 omitidos por `processing`, 15 pasan a descarga.
+- 2026-11: 1 omitido (`LviELBBPMJ4`), 68 procesables.
+- `R_TGbunHOPY` descargado (26.8 MB, AV1 1080p + AAC).
+- `FVQtJIuRGpc` descargado (204.9 MB en 30 s, VP9 1920p).
+- `PVtsQ8Ehbdo` descargado con el preflight nuevo (721.1 MB en 3m 28s).
+- `--simulate` con bgutil activo: 1080p, 1920p y 2160p seleccionan bien.
+- Camino de fallo probado con esperas de 2 y 3 s: aborta con código 1 y no
+  descarga nada.
+- `bash -n` y `py_compile` OK.
+
+### Incidente de las 10:12
+- **10:08:36** se abrió Konsole con el script.
+- **10:12:12** `PVtsQ8Ehbdo` devolvió cero formatos; fallaron los selectores
+  1 y 2 con `Requested format is not available`.
+- El usuario interrumpió con `Ctrl+C` en el selector 3; la guarda de 3 fallos
+  consecutivos no llegó a activarse.
+- **10:15** el mismo comando funcionó y seleccionó `315+140-5` (2160p).
+- **10:26** el script ya con preflight descargó el mismo video (721.1 MB).
+
+El proceso lanzado a las 10:08 ya tenía cargado el código anterior; editar el
+archivo no cambia un proceso en ejecución. La ventana de Konsole quedó abierta
+con `--hold`, pero sin proceso hijo: solo mostraba la salida vieja.
+
+### Referencias
+- Guía completa: `docs/YOUTUBE_DESCARGA_CRUDOS_4K.md`.
+- Issues de yt-dlp: #18025, #18005, #17616, #17934, #17723, #18187, #7143,
+  #13831.
+- FAQ 429:
+  https://github.com/yt-dlp/yt-dlp/wiki/FAQ#http-error-429-too-many-requests-or-402-payment-required
